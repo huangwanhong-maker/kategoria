@@ -14,6 +14,7 @@ kategoria computes with categories as objects of study, and decides claims about
 - set-valued functors: representables, elements, Kan extensions, the classifier of subobjects;
 - symmetric monoidal theories: string diagrams, their equality, their models;
 - resource types: symmetric monoidal preorders with their laws verified and each verdict scoped, allocations as morphisms, and the order of grants decided on finite systems (decision 0004);
+- ontologies: taxonomies declared as data (registers, a forest of kinds, axes, relations), admitted by constraints and by claims decided on the orders they generate, revised when their maps are functors, records carried along a revision as the left Kan extension (decision 0005);
 - a language in which such things are declared and claims about them are stated, answered statement by statement;
 - later, rewriting of diagrams modulo a theory, enriched and higher categories, and the internal language.
 
@@ -65,7 +66,7 @@ kategoria shares its governing principle with its sibling repositories: **modula
 ```
 kategoria/
 ├── CMakeLists.txt   the project: one header-only target kategoria::<module> per module (kategoria_module); the siblings added once
-├── kernel/ · finite/ · functors/ · limits/ · sets/ · presentations/ · monoidal/ · resources/ · script/
+├── kernel/ · finite/ · functors/ · limits/ · sets/ · presentations/ · monoidal/ · resources/ · script/ · ontologies/
 ├── docs/            the theory note
 └── development/     decisions · ideas · release notes
 ```
@@ -75,7 +76,7 @@ Each module directory holds:
 - `include/kategoria/<module>/`;
 - `tests/check_<module>.cpp`, a check program on calx's `verification`, registered with CTest by `kategoria_module` in the top-level `CMakeLists.txt`.
 
-The modules and their order are in [decision 0003](development/decisions/0003-the-first-modules.md).
+The modules and their order are in [decision 0003](development/decisions/0003-the-first-modules.md), [decision 0004](development/decisions/0004-resource-types.md) and [decision 0005](development/decisions/0005-ontologies.md).
 
 ## 5. Working Procedures
 

@@ -55,7 +55,7 @@ function(kategoria_module name)
   endif()
 endfunction()
 
-# The modules in their order (decision 0002).
+# The modules in their order (decisions 0003, 0004 and 0005).
 kategoria_module(kernel)
 kategoria_module(finite LIBRARIES kategoria::kernel CHECK_LIBRARIES morphe::algebra)
 kategoria_module(functors LIBRARIES kategoria::finite CHECK_LIBRARIES morphe::algebra)
@@ -65,3 +65,4 @@ kategoria_module(presentations LIBRARIES kategoria::finite CHECK_LIBRARIES kateg
 kategoria_module(monoidal LIBRARIES kategoria::finite morphe::combinatorics)
 kategoria_module(resources LIBRARIES kategoria::functors morphe::arithmetic)
 kategoria_module(script LIBRARIES kategoria::limits kategoria::sets kategoria::presentations kategoria::monoidal morphe::formal morphe::algebra)
+kategoria_module(ontologies LIBRARIES kategoria::limits kategoria::sets kategoria::presentations morphe::formal CHECK_LIBRARIES kategoria::script)
