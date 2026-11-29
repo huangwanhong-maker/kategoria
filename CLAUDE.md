@@ -15,6 +15,7 @@ kategoria computes with categories as objects of study, and decides claims about
 - symmetric monoidal theories: string diagrams, their equality, their models;
 - resource types: symmetric monoidal preorders with their laws verified and each verdict scoped, allocations as morphisms, and the order of grants decided on finite systems (decision 0004);
 - ontologies: taxonomies declared as data (registers, a forest of kinds, axes, relations), admitted by constraints and by claims decided on the orders they generate, revised when their maps are functors, records carried along a revision as the left Kan extension (decision 0005);
+- factorization, sheaves, procedural paths, algebraic semantic spaces and Lean 4 emission (decision 0006): recoverability and judgment-sufficiency factorization, update commutation, relational soundness and trajectory realisability in `Rel`; finite Grothendieck sites, locality/gluing obstructions and exact abelian Čech H¹ holonomy checks; typed procedural path categories, noncommutativity witnesses and strict 2-cells with interchange verification; algebraic semantic-space categories explicitly admitting non-metric spaces alongside opt-in metric/Lipschitz checks; and pure Lean 4 obligation emission;
 - a language in which such things are declared and claims about them are stated, answered statement by statement;
 - later, rewriting of diagrams modulo a theory, enriched and higher categories, and the internal language.
 
@@ -66,7 +67,7 @@ kategoria shares its governing principle with its sibling repositories: **modula
 ```
 kategoria/
 ├── CMakeLists.txt   the project: one header-only target kategoria::<module> per module (kategoria_module); the siblings added once
-├── kernel/ · finite/ · functors/ · limits/ · sets/ · presentations/ · monoidal/ · resources/ · script/ · ontologies/
+├── kernel/ · finite/ · functors/ · limits/ · sets/ · presentations/ · monoidal/ · resources/ · script/ · ontologies/ · factorization/ · sheaves/ · procedural/ · spaces/ · lean/
 ├── docs/            the theory note
 └── development/     decisions · ideas · release notes
 ```
@@ -76,7 +77,7 @@ Each module directory holds:
 - `include/kategoria/<module>/`;
 - `tests/check_<module>.cpp`, a check program on calx's `verification`, registered with CTest by `kategoria_module` in the top-level `CMakeLists.txt`.
 
-The modules and their order are in [decision 0003](development/decisions/0003-the-first-modules.md), [decision 0004](development/decisions/0004-resource-types.md) and [decision 0005](development/decisions/0005-ontologies.md).
+The modules and their order are in [decision 0003](development/decisions/0003-the-first-modules.md), [decision 0004](development/decisions/0004-resource-types.md), [decision 0005](development/decisions/0005-ontologies.md) and [decision 0006](development/decisions/0006-factorization-sheaves-procedural-and-spaces.md).
 
 ## 5. Working Procedures
 
