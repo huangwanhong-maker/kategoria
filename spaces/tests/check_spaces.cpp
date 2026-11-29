@@ -99,5 +99,34 @@ int main() {
     s.require("2-Lipschitz map fails at L = 1.5", verify_lipschitz(M, Y, {0, 1, 2}, 1.5).fails());
   }
 
+  // ---- 4. Readout-preserving relational comparisons (separating preservation from coverage) -------------------------------
+  {
+    using namespace kategoria::factorization;
+    const FiniteSet Si{"SpaceA", {"a0", "a1"}};
+    const FiniteSet Sh{"SpaceB", {"b0", "b1", "b2"}};
+    const FiniteSet K{"SharedDistinction", {"deny", "allow"}};
+    const FiniteMap ri{"r_A", Si, K, {0, 1}};
+    const FiniteMap rh{"r_B", Sh, K, {0, 1, 1}};
+
+    // Pullback-covered relation: a0~b0, a1~b1, a1~b2 (preserves readout AND covers all of SpaceA).
+    const FiniteRelation R_cov{"R_cov", Si, Sh, {{1, 0, 0}, {0, 1, 1}}};
+    const auto res_cov = verify_readout_preserving_relation(ri, rh, R_cov);
+    s.require("covered readout-preserving relation holds with complete coverage",
+              res_cov.verdict.holds() && res_cov.covers_subset);
+
+    // Empty relation preserves vacuously, yet coverage is explicitly flagged incomplete!
+    const FiniteRelation R_empty{"R_empty", Si, Sh, {{0, 0, 0}, {0, 0, 0}}};
+    const auto res_empty = verify_readout_preserving_relation(ri, rh, R_empty);
+    s.require("empty relation flags incomplete coverage while preserving vacuously",
+              res_empty.verdict.holds() && !res_empty.covers_subset && res_empty.uncovered_element.has_value());
+
+    // Mismatched pair (a0, b1) fails preservation and names the exact pair.
+    const FiniteRelation R_bad{"R_bad", Si, Sh, {{0, 1, 0}, {0, 1, 0}}};
+    const auto res_bad = verify_readout_preserving_relation(ri, rh, R_bad);
+    s.require("mismatched relational pair rejected with counterexample (a0, b1)",
+              res_bad.verdict.fails() && res_bad.mismatch_pair.has_value() &&
+              res_bad.mismatch_pair->first == 0 && res_bad.mismatch_pair->second == 1);
+  }
+
   return s.done();
 }

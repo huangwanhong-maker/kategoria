@@ -69,5 +69,5 @@ kategoria_module(ontologies LIBRARIES kategoria::limits kategoria::sets kategori
 kategoria_module(factorization LIBRARIES kategoria::sets CHECK_LIBRARIES calx::random)
 kategoria_module(sheaves LIBRARIES kategoria::sets)
 kategoria_module(procedural LIBRARIES kategoria::factorization)
-kategoria_module(spaces LIBRARIES kategoria::functors kategoria::sheaves)
+kategoria_module(spaces LIBRARIES kategoria::functors kategoria::sheaves kategoria::factorization)
 kategoria_module(lean LIBRARIES kategoria::factorization kategoria::sheaves)

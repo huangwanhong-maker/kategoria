@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include <kategoria/factorization/factorization.hpp>
 #include <kategoria/finite/category.hpp>
 #include <kategoria/functors/functor.hpp>
 #include <kategoria/kernel/verdict.hpp>
@@ -285,6 +286,76 @@ inline Verdict verify_alignment(
   }
 
   return Verdict::yes(claim, "functoriality and all requested preservation properties verified", examined);
+}
+
+// ---- Readout-Preserving Relational Comparisons Across Heterogeneous Spaces ------------------------------------------------
+
+struct ReadoutComparisonResult {
+  Verdict verdict;                                // holds iff every related pair (x,y) ∈ R preserves r_i(x) = r_h(y)
+  bool covers_subset = false;                     // separately records whether every x ∈ subset_A has a partner in R
+  std::optional<std::pair<Index, Index>> mismatch_pair;
+  std::optional<Index> uncovered_element;
+};
+
+// Verify whether a comparison relation R ⊆ S_i × S_h between two heterogeneous semantic spaces
+// preserves a shared declared distinction K (`r_i(x) = r_h(y)` for all (x, y) ∈ R), and separately
+// report whether R covers every candidate in `subset_A` (matching `image_covered` in AlgebraicSpaces.lean).
+inline ReadoutComparisonResult verify_readout_preserving_relation(
+    const factorization::FiniteMap& r_i,
+    const factorization::FiniteMap& r_h,
+    const factorization::FiniteRelation& R,
+    const std::vector<char>& subset_A = {}) {
+  const std::string claim = "comparison relation " + R.name + " preserves readout " + r_i.codomain.name;
+  ReadoutComparisonResult out;
+  if (auto v = factorization::validate_map(r_i); !v.holds()) { out.verdict = v; return out; }
+  if (auto v = factorization::validate_map(r_h); !v.holds()) { out.verdict = v; return out; }
+  if (auto v = factorization::validate_relation(R); !v.holds()) { out.verdict = v; return out; }
+  if (R.domain.size() != r_i.domain.size() || R.codomain.size() != r_h.domain.size() ||
+      r_i.codomain.size() != r_h.codomain.size()) {
+    out.verdict = Verdict::no(claim, "domain/codomain sizes of readouts and comparison relation do not match");
+    return out;
+  }
+
+  std::size_t examined = 0;
+  for (Index x = 0; x < R.domain.size(); x++) {
+    for (Index y = 0; y < R.codomain.size(); y++) {
+      examined++;
+      if (R.holds(x, y) && r_i.image[x] != r_h.image[y]) {
+        out.mismatch_pair = {x, y};
+        out.verdict = Verdict::no(claim,
+                                  "related pair (" + R.domain.label(x) + ", " + R.codomain.label(y) +
+                                      ") disagrees on shared distinction: " + r_i.codomain.label(r_i.image[x]) +
+                                      " ≠ " + r_h.codomain.label(r_h.image[y]),
+                                  examined)
+                          .with("x", R.domain.label(x))
+                          .with("y", R.codomain.label(y));
+        return out;
+      }
+    }
+  }
+
+  // Check coverage separately (even empty relation preserves vacuously, so coverage MUST be explicit!).
+  out.covers_subset = true;
+  for (Index x = 0; x < R.domain.size(); x++) {
+    const bool in_A = subset_A.empty() ? true : (x < subset_A.size() && subset_A[x] != 0);
+    if (!in_A) continue;
+    bool has_partner = false;
+    for (Index y = 0; y < R.codomain.size(); y++) {
+      if (R.holds(x, y)) { has_partner = true; break; }
+    }
+    if (!has_partner) {
+      out.covers_subset = false;
+      out.uncovered_element = x;
+      break;
+    }
+  }
+
+  out.verdict = Verdict::yes(claim,
+                             std::string("every related pair preserves readout (subset coverage: ") +
+                                 (out.covers_subset ? "complete" : "incomplete") + ")",
+                             examined)
+                    .with("coverage", out.covers_subset ? "complete" : "incomplete");
+  return out;
 }
 
 }  // namespace kategoria::spaces

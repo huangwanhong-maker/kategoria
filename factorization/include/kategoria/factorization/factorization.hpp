@@ -534,4 +534,403 @@ inline TrajectoryResult check_trajectory_realizability(
   return {Verdict::yes(claim, "every abstract trajectory up to length " + std::to_string(max_steps) + " is concretely realisable", examined), {}};
 }
 
+// ---- 5. Coarsest Behaviour-Preserving Stable Refinement (Coalgebratic Final Quotient) -------------------------------------
+
+struct StableRefinementResult {
+  Verdict verdict;
+  FiniteSet quotient_set;                     // S = H / ~
+  FiniteMap quotient_map;                     // s : H → S
+  std::vector<FiniteMap> induced_updates;     // S(a) : S → S for each generator a
+  FiniteMap quotient_readout;                 // β : S → B
+  std::size_t rounds = 0;                     // strict refinement rounds until stabilisation (≤ N - k)
+  std::size_t initial_classes = 0;            // k = |H / ker(readout)|
+  // Separation witness metadata: for any pair (h1, h2) split at round r > 0, split_gen[h1][h2] is a generator
+  // leading to a pair split at round < r, allowing exact shortest separating-path reconstruction.
+  std::vector<std::vector<int>> split_depth;
+  std::vector<std::vector<Index>> split_gen;
+
+  // Reconstruct a shortest generator path separating h1 and h2 (empty vector if readout(h1) ≠ readout(h2);
+  // std::nullopt if h1 ~ h2 under all finite continuations).
+  std::optional<std::vector<Index>> separating_path(Index h1, Index h2, const std::vector<FiniteMap>& generators) const {
+    if (h1 >= split_depth.size() || h2 >= split_depth.size()) return std::nullopt;
+    if (split_depth[h1][h2] < 0) return std::nullopt;
+    std::vector<Index> path;
+    Index x = h1, y = h2;
+    while (split_depth[x][y] > 0) {
+      const Index g = split_gen[x][y];
+      path.push_back(g);
+      x = generators[g].image[x];
+      y = generators[g].image[y];
+    }
+    return path;
+  }
+};
+
+// Compute the exact universal coarsest stable refinement quotient H / ~ for finite states H,
+// total generator transitions T_a : H → H, and readout b : H → B.
+// Guaranteed to stabilise in at most N - k rounds (N = |H|, k = |H / ker b|) and independently
+// verified against `verify_update_commutation` and `verify_factorization` (Invariant 5).
+inline StableRefinementResult coarsest_stable_refinement(
+    const FiniteSet& H,
+    const std::vector<FiniteMap>& generators,
+    const FiniteMap& readout,
+    std::string quotient_name = "S_stable") {
+  const std::string claim = "coarsest stable refinement of " + H.name + " respecting " + readout.name;
+  StableRefinementResult out;
+  if (auto v = validate_map(readout); !v.holds()) {
+    out.verdict = v;
+    return out;
+  }
+  if (readout.domain.size() != H.size()) {
+    out.verdict = Verdict::no(claim, "readout domain does not match H");
+    return out;
+  }
+  for (const auto& g : generators) {
+    if (auto v = validate_map(g); !v.holds()) {
+      out.verdict = v;
+      return out;
+    }
+    if (g.domain.size() != H.size() || g.codomain.size() != H.size()) {
+      out.verdict = Verdict::no(claim, "generator " + g.name + " is not an endomap on " + H.name);
+      return out;
+    }
+  }
+
+  const std::size_t n = H.size();
+  out.split_depth.assign(n, std::vector<int>(n, -1));
+  out.split_gen.assign(n, std::vector<Index>(n, none));
+
+  // Depth 0: ker(readout).
+  std::vector<Index> cls(n, 0);
+  std::map<Index, Index> init_map;
+  for (Index x = 0; x < n; x++) {
+    const Index b = readout.image[x];
+    auto it = init_map.find(b);
+    if (it == init_map.end()) {
+      const Index id = static_cast<Index>(init_map.size());
+      init_map[b] = id;
+      cls[x] = id;
+    } else {
+      cls[x] = it->second;
+    }
+  }
+  out.initial_classes = init_map.size();
+  for (Index x = 0; x < n; x++) {
+    for (Index y = 0; y < n; y++) {
+      if (readout.image[x] != readout.image[y]) out.split_depth[x][y] = 0;
+    }
+  }
+
+  // Iterative partition refinement E^{r+1} until stabilisation (at most N - k strict rounds).
+  std::size_t cur_classes = out.initial_classes;
+  std::size_t examined = n;
+  for (std::size_t round = 1; round <= n; round++) {
+    std::vector<std::vector<Index>> sig(n);
+    for (Index x = 0; x < n; x++) {
+      sig[x].reserve(1 + generators.size());
+      sig[x].push_back(cls[x]);
+      for (const auto& g : generators) sig[x].push_back(cls[g.image[x]]);
+      examined += 1 + generators.size();
+    }
+    std::map<std::vector<Index>, Index> next_map;
+    std::vector<Index> next_cls(n, 0);
+    for (Index x = 0; x < n; x++) {
+      auto it = next_map.find(sig[x]);
+      if (it == next_map.end()) {
+        const Index id = static_cast<Index>(next_map.size());
+        next_map[sig[x]] = id;
+        next_cls[x] = id;
+      } else {
+        next_cls[x] = it->second;
+      }
+    }
+    if (next_map.size() == cur_classes) break;
+    // Record split depth and separating generator for newly separated pairs.
+    for (Index x = 0; x < n; x++) {
+      for (Index y = 0; y < n; y++) {
+        if (out.split_depth[x][y] < 0 && next_cls[x] != next_cls[y]) {
+          for (Index gi = 0; gi < generators.size(); gi++) {
+            if (cls[generators[gi].image[x]] != cls[generators[gi].image[y]]) {
+              out.split_depth[x][y] = static_cast<int>(round);
+              out.split_gen[x][y] = gi;
+              break;
+            }
+          }
+        }
+      }
+    }
+    cls = std::move(next_cls);
+    cur_classes = next_map.size();
+    out.rounds = round;
+  }
+
+  // Build quotient set S, map s : H → S, induced updates S(a), and class readout β.
+  out.quotient_set.name = std::move(quotient_name);
+  out.quotient_set.elements.resize(cur_classes);
+  std::vector<Index> rep(cur_classes, none);
+  for (Index x = 0; x < n; x++) {
+    const Index c = cls[x];
+    if (rep[c] == none) {
+      rep[c] = x;
+      out.quotient_set.elements[c] = "[" + H.label(x) + "]";
+    }
+  }
+  out.quotient_map = FiniteMap{"s", H, out.quotient_set, cls};
+
+  std::vector<Index> beta_img(cur_classes, 0);
+  for (Index c = 0; c < cur_classes; c++) beta_img[c] = readout.image[rep[c]];
+  out.quotient_readout = FiniteMap{"β", out.quotient_set, readout.codomain, std::move(beta_img)};
+
+  // Independent re-verification (Invariant 5): readout factors through s, and every generator commutes with s.
+  const auto v_read = verify_factorization(out.quotient_map, readout, "β");
+  if (!v_read.verdict.holds()) {
+    out.verdict = Verdict::no(claim, "internal check failed on readout descent: " + v_read.verdict.reason, examined);
+    return out;
+  }
+  examined += v_read.verdict.examined;
+  for (const auto& g : generators) {
+    const auto vu = verify_update_commutation(out.quotient_map, g, g.name + "_bar");
+    if (!vu.verdict.holds() || !vu.represented_update.has_value()) {
+      out.verdict = Verdict::no(claim, "internal check failed on generator " + g.name + ": " + vu.verdict.reason, examined);
+      return out;
+    }
+    examined += vu.verdict.examined;
+    out.induced_updates.push_back(*vu.represented_update);
+  }
+
+  out.verdict = Verdict::yes(claim,
+                             "stabilised in " + kernel::count(out.rounds, "round") + " at " +
+                                 kernel::count(cur_classes, "class") + " (initial " + std::to_string(out.initial_classes) +
+                                 ", bound ≤ " + std::to_string(n - out.initial_classes) + ")",
+                             examined)
+                    .with("classes", std::to_string(cur_classes))
+                    .with("rounds", std::to_string(out.rounds));
+  return out;
+}
+
+// ---- 6. Joint Realisable Archive (Universal Common-Witness Product) -------------------------------------------------------
+
+struct JointArchiveResult {
+  Verdict verdict;
+  FiniteSet archive_set;                          // J = {(a(x), b(x)) : x ∈ S}
+  FiniteMap joint_map;                            // j : S → J
+  FiniteMap left_proj;                            // π₁ : J → A
+  FiniteMap right_proj;                           // π₂ : J → B
+  std::vector<std::pair<Index, Index>> pairs;     // pairs[idx] = (a_val, b_val)
+  std::vector<Index> witnesses;                   // witnesses[idx] = x ∈ S with a(x)=a_val ∧ b(x)=b_val
+};
+
+// Build the exact joint realisable archive of two readouts a : S → A and b : S → B,
+// eliminating spurious cross-combinations that have no common concrete witness x ∈ S.
+inline JointArchiveResult build_joint_archive(const FiniteMap& a, const FiniteMap& b, std::string archive_name = "Joint") {
+  const std::string claim = "joint realisable archive of " + a.name + " and " + b.name;
+  JointArchiveResult out;
+  if (auto v = validate_map(a); !v.holds()) { out.verdict = v; return out; }
+  if (auto v = validate_map(b); !v.holds()) { out.verdict = v; return out; }
+  if (a.domain.size() != b.domain.size()) {
+    out.verdict = Verdict::no(claim, "readouts do not share the same domain");
+    return out;
+  }
+
+  std::map<std::pair<Index, Index>, Index> seen;
+  std::vector<Index> j_img(a.domain.size(), 0);
+  std::vector<Index> p1_img, p2_img;
+  out.archive_set.name = std::move(archive_name);
+
+  for (Index x = 0; x < a.domain.size(); x++) {
+    const std::pair<Index, Index> key{a.image[x], b.image[x]};
+    auto it = seen.find(key);
+    if (it == seen.end()) {
+      const Index id = static_cast<Index>(out.pairs.size());
+      seen[key] = id;
+      out.pairs.push_back(key);
+      out.witnesses.push_back(x);
+      out.archive_set.elements.push_back("(" + a.codomain.label(key.first) + ", " + b.codomain.label(key.second) + ")");
+      p1_img.push_back(key.first);
+      p2_img.push_back(key.second);
+      j_img[x] = id;
+    } else {
+      j_img[x] = it->second;
+    }
+  }
+
+  out.joint_map = FiniteMap{"joint", a.domain, out.archive_set, std::move(j_img)};
+  out.left_proj = FiniteMap{"π₁", out.archive_set, a.codomain, std::move(p1_img)};
+  out.right_proj = FiniteMap{"π₂", out.archive_set, b.codomain, std::move(p2_img)};
+
+  // Independently verify π₁ ∘ joint = a and π₂ ∘ joint = b.
+  const auto c1 = maps_equal(compose(out.left_proj, out.joint_map), a, claim);
+  const auto c2 = maps_equal(compose(out.right_proj, out.joint_map), b, claim);
+  if (!c1.holds() || !c2.holds()) {
+    out.verdict = Verdict::no(claim, "internal projection verification failed");
+    return out;
+  }
+  const std::size_t cartesian_size = a.codomain.size() * b.codomain.size();
+  out.verdict = Verdict::yes(claim,
+                             kernel::count(out.pairs.size(), "realisable pair") + " out of " +
+                                 std::to_string(cartesian_size) + " Cartesian combinations",
+                             a.domain.size() + c1.examined + c2.examined)
+                    .with("realisable", std::to_string(out.pairs.size()))
+                    .with("cartesian", std::to_string(cartesian_size));
+  return out;
+}
+
+// ---- 7. Universal-Algebra Operation Descent (k-ary Congruence Criterion) --------------------------------------------------
+
+struct OperationDescentResult {
+  Verdict verdict;
+  std::optional<std::vector<Index>> descended_table;  // flattened K^arity → K table (row-major)
+  std::optional<std::pair<std::vector<Index>, std::vector<Index>>> counterexample_tuples;
+};
+
+// Verify whether a k-ary operation op : S^k → S (given as row-major table of size |S|^arity)
+// descends uniquely along surjective readout r : S → K.
+inline OperationDescentResult verify_operation_descent(
+    const FiniteMap& r,
+    std::size_t arity,
+    const std::vector<Index>& op_table,
+    std::string op_name = "op") {
+  const std::string claim = std::to_string(arity) + "-ary operation " + op_name + " descends along " + r.name;
+  if (auto v = validate_map(r); !v.holds()) return {v, std::nullopt, std::nullopt};
+  if (auto surj = is_surjective(r); !surj.holds()) return {surj, std::nullopt, std::nullopt};
+
+  const std::size_t nS = r.domain.size();
+  const std::size_t nK = r.codomain.size();
+  std::size_t dom_pow = 1, cod_pow = 1;
+  for (std::size_t i = 0; i < arity; i++) {
+    dom_pow *= nS;
+    cod_pow *= nK;
+  }
+  if (op_table.size() != dom_pow) {
+    return {Verdict::no(claim, "operation table length does not equal |S|^arity"), std::nullopt, std::nullopt};
+  }
+
+  std::vector<Index> low_table(cod_pow, none);
+  std::vector<std::vector<Index>> witness_tuple(cod_pow);
+  std::vector<Index> cur(arity, 0);
+  std::size_t examined = 0;
+
+  for (std::size_t flat = 0; flat < dom_pow; flat++) {
+    examined++;
+    const Index res_s = op_table[flat];
+    if (res_s >= nS) return {Verdict::no(claim, "operation output out of range", examined), std::nullopt, std::nullopt};
+    const Index res_k = r.image[res_s];
+    std::size_t k_flat = 0;
+    for (std::size_t i = 0; i < arity; i++) k_flat = k_flat * nK + r.image[cur[i]];
+    if (low_table[k_flat] == none) {
+      low_table[k_flat] = res_k;
+      witness_tuple[k_flat] = cur;
+    } else if (low_table[k_flat] != res_k) {
+      auto fmt = [&](const std::vector<Index>& t) {
+        std::string s = "(";
+        for (std::size_t i = 0; i < t.size(); i++) s += (i ? ", " : "") + r.domain.label(t[i]);
+        return s + ")";
+      };
+      auto v = Verdict::no(claim,
+                           "congruence fails on tuples " + fmt(witness_tuple[k_flat]) + " and " + fmt(cur) +
+                               ": equal component readouts yield " + r.codomain.label(low_table[k_flat]) +
+                               " ≠ " + r.codomain.label(res_k),
+                           examined)
+                   .with("tuple_1", fmt(witness_tuple[k_flat]))
+                   .with("tuple_2", fmt(cur))
+                   .with("left", r.codomain.label(low_table[k_flat]))
+                   .with("right", r.codomain.label(res_k));
+      return {std::move(v), std::nullopt, std::make_pair(witness_tuple[k_flat], cur)};
+    }
+    // Increment mixed-radix tuple `cur`.
+    for (std::size_t pos = arity; pos > 0; pos--) {
+      if (++cur[pos - 1] < nS) break;
+      cur[pos - 1] = 0;
+    }
+  }
+  return {Verdict::yes(claim, "congruence holds on all " + kernel::count(dom_pow, "tuple") + "; unique descended operation built", examined),
+          std::move(low_table), std::nullopt};
+}
+
+// ---- 8. Filtered Relational Survival & Detailed Run Witness ---------------------------------------------------------------
+
+struct FilteredSurvivalResult {
+  Verdict verdict;
+  std::vector<Index> surviving_final;       // endpoint states surviving all stage filters
+  std::vector<Index> witness_run;           // concrete DetailedRun state sequence [x_0, ..., x_m] if nonempty
+  std::optional<std::size_t> extinct_stage; // first stage where survivors emptied (if fails)
+};
+
+// Check stage-by-stage survival across relational transitions `steps[0..m-1]` (each a FiniteRelation
+// from stage k to stage k+1) with per-stage boolean filters `filters[0..m]` (stage 0 is initial filter).
+inline FilteredSurvivalResult verify_filtered_survival(
+    const std::vector<FiniteRelation>& steps,
+    const std::vector<std::vector<char>>& filters) {
+  const std::string claim = "filtered relational schedule has a surviving detailed run";
+  FilteredSurvivalResult out;
+  if (filters.size() != steps.size() + 1) {
+    out.verdict = Verdict::no(claim, "filters count must equal steps.size() + 1");
+    return out;
+  }
+  const std::size_t m = steps.size();
+  std::vector<std::vector<Index>> pred(m + 1);
+  std::vector<std::vector<char>> alive(m + 1);
+  std::size_t examined = 0;
+
+  alive[0] = filters[0];
+  pred[0].assign(filters[0].size(), none);
+  auto has_any = [](const std::vector<char>& v) {
+    return std::any_of(v.begin(), v.end(), [](char c) { return c != 0; });
+  };
+  if (!has_any(alive[0])) {
+    out.extinct_stage = 0;
+    out.verdict = Verdict::no(claim, "no initial state survives stage-0 filter", filters[0].size()).with("stage", "0");
+    return out;
+  }
+
+  for (std::size_t k = 0; k < m; k++) {
+    const auto& R = steps[k];
+    if (R.domain.size() != alive[k].size() || R.codomain.size() != filters[k + 1].size()) {
+      out.verdict = Verdict::no(claim, "transition dimensions do not match stage filters at step " + std::to_string(k));
+      return out;
+    }
+    alive[k + 1].assign(R.codomain.size(), 0);
+    pred[k + 1].assign(R.codomain.size(), none);
+    for (Index y = 0; y < R.codomain.size(); y++) {
+      examined++;
+      if (!filters[k + 1][y]) continue;
+      for (Index x = 0; x < R.domain.size(); x++) {
+        if (alive[k][x] && R.holds(x, y)) {
+          alive[k + 1][y] = 1;
+          pred[k + 1][y] = x;
+          break;
+        }
+      }
+    }
+    if (!has_any(alive[k + 1])) {
+      out.extinct_stage = k + 1;
+      out.verdict = Verdict::no(claim, "survival becomes empty at stage " + std::to_string(k + 1), examined)
+                        .with("stage", std::to_string(k + 1));
+      return out;
+    }
+  }
+
+  for (Index y = 0; y < alive[m].size(); y++) {
+    if (alive[m][y]) out.surviving_final.push_back(y);
+  }
+  // Reconstruct concrete DetailedRun ending at surviving_final[0] and independently verify every step!
+  out.witness_run.resize(m + 1);
+  out.witness_run[m] = out.surviving_final[0];
+  for (std::size_t k = m; k > 0; k--) out.witness_run[k - 1] = pred[k][out.witness_run[k]];
+  bool run_ok = filters[0][out.witness_run[0]] != 0;
+  for (std::size_t k = 0; k < m && run_ok; k++) {
+    run_ok = steps[k].holds(out.witness_run[k], out.witness_run[k + 1]) && filters[k + 1][out.witness_run[k + 1]] != 0;
+  }
+  if (!run_ok) {
+    out.verdict = Verdict::no(claim, "internal check failed on reconstructed detailed run", examined);
+    return out;
+  }
+  out.verdict = Verdict::yes(claim,
+                             kernel::count(out.surviving_final.size(), "surviving final state") +
+                                 " with verified concrete run of length " + std::to_string(m),
+                             examined)
+                    .with("survivors", std::to_string(out.surviving_final.size()));
+  return out;
+}
+
 }  // namespace kategoria::factorization

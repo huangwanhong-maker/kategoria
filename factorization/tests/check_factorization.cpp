@@ -171,5 +171,84 @@ int main() {
     s.require("200 random finite maps agree 100% with brute-force surjectivity + kernel-pair criterion", mismatch == 0);
   }
 
+  // ---- 6. Coarsest stable refinement quotient & shortest separating path --------------------------------------------------
+  {
+    // Three-state counterexample H={a,b,c}, q(a)=q(b)=0, q(c)=1, T(a)=a, T(b)=c, T(c)=c.
+    // Initial ker(q) has 2 classes; 1 refinement round splits {a, b} via T into 3 stable classes!
+    const FiniteSet H{"H", {"a", "b", "c"}};
+    const FiniteSet R{"R", {"0", "1"}};
+    const FiniteMap q{"q", H, R, {0, 0, 1}};
+    const FiniteMap T{"T", H, H, {0, 2, 2}};
+    const auto ref = coarsest_stable_refinement(H, {T}, q);
+    s.require("coarsest stable refinement splits 3-state counterexample into 3 stable classes in 1 round",
+              ref.verdict.holds() && ref.quotient_set.size() == 3 && ref.rounds == 1 && ref.initial_classes == 2);
+    const auto sep = ref.separating_path(0, 1, {T});
+    s.require("shortest separating path between a and b has length 1 (generator T)",
+              sep.has_value() && sep->size() == 1 && (*sep)[0] == 0);
+
+    // Sharpness of N - k bound: countdown chain {0, 1, 2, 3} with T(n)=max(n-1, 0), readout(0)=1 else 0.
+    // N = 4, k = 2 => N - k = 2 strict rounds; pair (2, 3) separates at exact depth 2!
+    const FiniteSet C4{"Countdown4", {"0", "1", "2", "3"}};
+    const FiniteSet B2{"Bit", {"zero", "one"}};
+    const FiniteMap b_zero{"is_zero", C4, B2, {1, 0, 0, 0}};
+    const FiniteMap dec{"dec", C4, C4, {0, 0, 1, 2}};
+    const auto ref4 = coarsest_stable_refinement(C4, {dec}, b_zero);
+    const auto sep23 = ref4.separating_path(2, 3, {dec});
+    s.require("countdown chain hits exact sharp bound N - k = 2 rounds and separates (2, 3) in 2 steps",
+              ref4.verdict.holds() && ref4.quotient_set.size() == 4 && ref4.rounds == 2 &&
+              sep23.has_value() && sep23->size() == 2);
+  }
+
+  // ---- 7. Joint realisable archive (excluding spurious cross-pairs) -------------------------------------------------------
+  {
+    const FiniteSet S{"Records", {"x0", "x1"}};
+    const FiniteSet A{"Reading1", {"no", "yes"}};
+    const FiniteSet B{"Reading2", {"no", "yes"}};
+    const FiniteMap r1{"r1", S, A, {0, 1}};
+    const FiniteMap r2{"r2", S, B, {0, 1}};
+    const auto ja = build_joint_archive(r1, r2);
+    s.require("joint archive keeps only 2 realisable diagonal pairs out of 4 Cartesian pairs",
+              ja.verdict.holds() && ja.archive_set.size() == 2 && ja.witnesses.size() == 2);
+  }
+
+  // ---- 8. Universal-algebra operation descent (k-ary congruence) ----------------------------------------------------------
+  {
+    // Subsets of {a, b}: 0=∅, 1={a}, 2={b}, 3={a,b}; cardinality readout r: {0->0, 1->1, 2->1, 3->2}.
+    // Binary set union fails congruence on ({a},{a}) vs ({a},{b}) because both have counts (1,1) yet |{a}∪{a}|=1 ≠ 2=|{a}∪{b}|!
+    const FiniteSet Sub{"Subsets", {"∅", "{a}", "{b}", "{a,b}"}};
+    const FiniteSet Card{"Card", {"0", "1", "2"}};
+    const FiniteMap card{"card", Sub, Card, {0, 1, 1, 2}};
+    std::vector<Index> union_tbl(16);
+    for (Index i = 0; i < 4; i++)
+      for (Index j = 0; j < 4; j++) union_tbl[i * 4 + j] = (i | j);
+    const auto u_fail = verify_operation_descent(card, 2, union_tbl, "union");
+    s.require("set union fails cardinality congruence and returns witnessing tuple pair",
+              u_fail.verdict.fails() && u_fail.counterexample_tuples.has_value());
+
+    // Addition mod 4 descends cleanly along parity (mod 2).
+    const FiniteSet Z4{"Z4", {"0", "1", "2", "3"}};
+    const FiniteSet Z2{"Z2", {"even", "odd"}};
+    const FiniteMap parity{"mod2", Z4, Z2, {0, 1, 0, 1}};
+    std::vector<Index> add4(16);
+    for (Index i = 0; i < 4; i++)
+      for (Index j = 0; j < 4; j++) add4[i * 4 + j] = (i + j) % 4;
+    const auto p_ok = verify_operation_descent(parity, 2, add4, "add4");
+    s.require("addition mod 4 descends uniquely along parity to addition mod 2",
+              p_ok.verdict.holds() && p_ok.descended_table.has_value() && (*p_ok.descended_table)[3] == 0);
+  }
+
+  // ---- 9. Filtered relational survival & detailed run witness -------------------------------------------------------------
+  {
+    const FiniteSet X{"X", {"x0", "x1", "x2"}};
+    FiniteRelation step{"step", X, X, {{1, 1, 0}, {0, 0, 1}, {0, 0, 1}}};
+    const auto ok_surv = verify_filtered_survival({step, step}, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}});
+    s.require("filtered relational survival builds verified concrete run x0 -> x1 -> x2",
+              ok_surv.verdict.holds() && ok_surv.witness_run == std::vector<Index>{0, 1, 2});
+
+    const auto bad_surv = verify_filtered_survival({step, step}, {{1, 0, 0}, {0, 0, 1}, {0, 0, 1}});
+    s.require("impossible intermediate filter detected at exact stage 1",
+              bad_surv.verdict.fails() && bad_surv.extinct_stage.has_value() && *bad_surv.extinct_stage == 1);
+  }
+
   return s.done();
 }
